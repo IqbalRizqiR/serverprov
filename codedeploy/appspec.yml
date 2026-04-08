@@ -10,4 +10,4 @@ Resources:
 # Hooks sengaja tidak digunakan karena health-check Lambda
 # memerlukan akses VPC (RDS) yang menyebabkan timeout saat
 # dipanggil sebagai CodeDeploy lifecycle hook.
-# Traffic shifting tetap berjalan via Canary10Percent5Minutes
+# Traffic shifting tetap berjalan via Canary10Percent5Minutes.
