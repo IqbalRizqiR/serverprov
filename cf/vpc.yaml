@@ -1,0 +1,879 @@
+Resources:
+  technoVPC:
+    Type: 'AWS::EC2::VPC'
+    Properties:
+      CidrBlock: 35.10.0.0/18
+      EnableDnsSupport: 'true'
+      EnableDnsHostnames: 'true'
+      Tags:
+        - Key: Name
+          Value: techno-vpc-serverless
+  technoVPCIPV6:
+    Type: AWS::EC2::VPCCidrBlock
+    Properties:
+      VpcId: !Ref technoVPC
+      AmazonProvidedIpv6CidrBlock: true
+    DependsOn: technoVPC
+  technoVPCPublicA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref technoVPC
+      CidrBlock: 35.10.0.0/25
+      AvailabilityZone: "us-east-1a"
+      Ipv6CidrBlock: !Select [ 0, !Cidr [ !Select [ 0, !GetAtt technoVPC.Ipv6CidrBlocks], 1, 64 ]]
+      AssignIpv6AddressOnCreation: true
+      Tags:
+        - Key: Name
+          Value: techno-subnet-public-1
+    DependsOn: technoVPCIPV6
+  technoVPCPublicB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref technoVPC
+      CidrBlock: 35.10.1.0/25
+      AvailabilityZone: "us-east-1b"
+      Ipv6CidrBlock: !Select [ 1, !Cidr [ !Select [ 0, !GetAtt technoVPC.Ipv6CidrBlocks], 2, 64 ]]
+      AssignIpv6AddressOnCreation: true
+      Tags:
+        - Key: Name
+          Value: techno-subnet-public-2
+    DependsOn: technoVPCPublicA
+  technoVPCPrivateA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref technoVPC
+      CidrBlock: 35.10.11.0/25
+      AvailabilityZone: "us-east-1a"
+      Ipv6CidrBlock: !Select [ 2, !Cidr [ !Select [ 0, !GetAtt technoVPC.Ipv6CidrBlocks], 3, 64 ]]
+      AssignIpv6AddressOnCreation: true
+      Tags:
+        - Key: Name
+          Value: techno-subnet-private-1
+    DependsOn: technoVPCPublicB
+  technoVPCPrivateB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref technoVPC
+      CidrBlock: 35.10.12.0/25
+      AvailabilityZone: "us-east-1b"
+      Ipv6CidrBlock: !Select [ 3, !Cidr [ !Select [ 0, !GetAtt technoVPC.Ipv6CidrBlocks], 4, 64 ]]
+      AssignIpv6AddressOnCreation: true
+      Tags:
+        - Key: Name
+          Value: techno-subnet-private-2
+    DependsOn: technoVPCPrivateA
+  technoEgressOnlyIGW: 
+    Type: AWS::EC2::EgressOnlyInternetGateway
+    Properties: 
+      VpcId: !Ref technoVPC
+      Tags:
+        - Key: Name
+          Value: techno-egress-only-igw
+    DependsOn: technoVPCPrivateB
+  technoIGW:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: techno-igw
+    DependsOn: technoEgressOnlyIGW
+  technoPublicRTB:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref technoVPC
+      Tags:
+        - Key: Name
+          Value: techno-public-rtb
+    DependsOn: technoIGW
+  technoIGWAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref technoVPC
+      InternetGatewayId: !Ref technoIGW
+    DependsOn: technoPublicRTB
+  technoPrivateRTB:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref technoVPC
+      Tags:
+        - Key: Name
+          Value: techno-private-rtb
+    DependsOn: technoPublicRTB
+  technoPublicARTBAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref technoVPCPublicA
+      RouteTableId: !Ref technoPublicRTB
+    DependsOn: technoPrivateRTB
+  technoPublicBRTBAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref technoVPCPublicB
+      RouteTableId: !Ref technoPublicRTB
+    DependsOn: technoPublicARTBAssoc
+  technoPrivateARTBAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref technoVPCPrivateA
+      RouteTableId: !Ref technoPrivateRTB
+    DependsOn: technoPublicBRTBAssoc
+  technoPrivateBRTBAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref technoVPCPrivateB
+      RouteTableId: !Ref technoPrivateRTB
+    DependsOn: technoPrivateARTBAssoc
+  technoSGLambda:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lambda SG
+      GroupName: techno-sg-lambda
+      VpcId: !Ref technoVPC
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: techno-sg-lambda
+    DependsOn: technoPrivateBRTBAssoc
+  technoSGRDS:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: RDS SG
+      GroupName: techno-sg-rds
+      VpcId: !Ref technoVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref technoSGLambda
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: techno-sg-rds
+    DependsOn: technoSGLambda
+  technoSGEndpoint:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: VPC Endpoint SG
+      GroupName: techno-sg-vpc-endpoint
+      VpcId: !Ref technoVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 35.10.0.0/18
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 35.10.0.0/18
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: techno-sg-vpc-endpoint
+    DependsOn: technoSGRDS
+  technoS3Endpoints:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Gateway
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds:
+        - !Ref technoPublicRTB
+        - !Ref technoPrivateRTB
+      VpcId: !Ref technoVPC
+      Tags:
+        - Key: Name
+          Value: techno-s3-endpoints
+    DependsOn: technoSGEndpoint
+  technoEventBridgeEndpoints:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.events'
+      VpcId: !Ref technoVPC
+      PrivateDnsEnabled: true
+      SubnetIds: 
+        - !Ref technoVPCPrivateA
+        - !Ref technoVPCPrivateB
+      SecurityGroupIds:
+        - !Ref technoSGEndpoint
+      Tags:
+        - Key: Name
+          Value: techno-eventbridge-endpoints
+    DependsOn: technoS3Endpoints
+  technoStepsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.states'
+      VpcId: !Ref technoVPC
+      PrivateDnsEnabled: true
+      SubnetIds: 
+        - !Ref technoVPCPrivateA
+        - !Ref technoVPCPrivateB
+      SecurityGroupIds:
+        - !Ref technoSGEndpoint
+      Tags:
+        - Key: Name
+          Value: techno-steps-endpoints
+    DependsOn: technoEventBridgeEndpoints
+  technoSNSEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.sns'
+      VpcId: !Ref technoVPC
+      PrivateDnsEnabled: true
+      SubnetIds: 
+        - !Ref technoVPCPrivateA
+        - !Ref technoVPCPrivateB
+      SecurityGroupIds:
+        - !Ref technoSGEndpoint
+      Tags:
+        - Key: Name
+          Value: techno-sns-endpoints
+    DependsOn: technoStepsEndpoint
+  technoSMEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.secretsmanager'
+      VpcId: !Ref technoVPC
+      PrivateDnsEnabled: true
+      SubnetIds: 
+        - !Ref technoVPCPrivateA
+        - !Ref technoVPCPrivateB
+      SecurityGroupIds:
+        - !Ref technoSGEndpoint
+      Tags:
+        - Key: Name
+          Value: techno-secretsmanager-endpoints
+    DependsOn: technoSNSEndpoint
+  technoS3Orders:
+    Type: 'AWS::S3::Bucket'
+    Properties:
+      BucketName: techno-orders-balzz-26
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: techno-lifecycle-rules
+            Prefix: glacier
+            Status: Enabled
+            ExpirationInDays: 365
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: STANDARD_IA
+              - TransitionInDays: 120
+                StorageClass: GLACIER
+    DependsOn: technoSMEndpoint
+  technoS3Logs:
+    Type: 'AWS::S3::Bucket'
+    Properties:
+      BucketName: techno-logs-balzz-2026
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: techno-lifecycle-rules
+            Prefix: glacier
+            Status: Enabled
+            ExpirationInDays: 120
+            Transitions:
+              - TransitionInDays: 14
+                StorageClass: STANDARD_IA
+    DependsOn: technoS3Orders
+  technoDBSubnetGroup: 
+    Type: AWS::RDS::DBSubnetGroup
+    Properties: 
+      DBSubnetGroupDescription: TechnoDBSubnetGroup
+      DBSubnetGroupName: techno-db-subnet-group
+      SubnetIds: 
+        - !Ref technoVPCPrivateA
+        - !Ref technoVPCPrivateB
+      Tags: 
+        - Key: Name
+          Value: techno-db-subnet-group
+    DependsOn: technoS3Logs
+  technoRDSInstance:
+    Type: 'AWS::RDS::DBInstance'
+    Properties:
+      AllocatedStorage: 20
+      AutoMinorVersionUpgrade: false
+      DBInstanceClass: db.t3.micro
+      DBSubnetGroupName: !Ref technoDBSubnetGroup
+      Engine: postgres
+      EngineVersion: 15.14
+      MasterUsername: dbadmin
+      MasterUserPassword: TechnoCloud2026!
+      DeletionProtection: true
+      PreferredBackupWindow: "03:00-04:00"
+      BackupRetentionPeriod: 7
+      DBName: ordersdb
+      DBInstanceIdentifier: techno-rds-orders
+      StorageType: gp3
+      VPCSecurityGroups: 
+        - !Ref technoSGRDS
+    DependsOn: technoDBSubnetGroup
+  technoSecretsManager:
+    Type: 'AWS::SecretsManager::Secret'
+    Properties:
+      Name: techno-secret-rds-credentials
+      Description: "Secret Credentials for RDS"
+      SecretString: !Sub '{"host":"${technoRDSInstance.Endpoint.Address}","dbname":"ordersdb","username":"dbadmin","password":"TechnoCloud2026!"}'
+      Tags:
+        - Key: AppName
+          Value: techno-secret-rds-credentials
+        - Key: Name
+          Value: techno-secret-rds-credentials
+    DependsOn: technoRDSInstance
+  technoLambdaOrderManagement:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: techno-lambda-order-management
+      Handler: lambda_function.lambda_handler
+      Role: arn:aws:iam::502669940523:role/LabRole
+      Code:
+        S3Bucket: techno-lambda-zip
+        S3Key: order_management.zip
+      Runtime: python3.11
+      Timeout: 30
+      MemorySize: 512
+      Layers: [!Ref technoLambdaLayer]
+      Environment:
+        Variables:
+          SECRET_ARN: !Ref technoSecretsManager
+      TracingConfig:
+        Mode: Active
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref technoSGLambda
+        SubnetIds:
+          - !Ref technoVPCPrivateA
+          - !Ref technoVPCPrivateB
+    DependsOn: technoLambdaLayer
+  technoLambdaProcessPayment:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: techno-lambda-process-payment
+      Handler: lambda_function.lambda_handler
+      Role: arn:aws:iam::502669940523:role/LabRole
+      Code:
+        S3Bucket: techno-lambda-zip
+        S3Key: process_payment.zip
+      Runtime: python3.11
+      Timeout: 30
+      MemorySize: 512
+      Layers: [!Ref technoLambdaLayer]
+      Environment:
+        Variables:
+          SECRET_ARN: !Ref technoSecretsManager
+      TracingConfig:
+        Mode: Active
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref technoSGLambda
+        SubnetIds:
+          - !Ref technoVPCPrivateA
+          - !Ref technoVPCPrivateB
+    DependsOn: technoLambdaLayer
+  technoLambdaUpdateInventory:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: techno-lambda-update-inventory
+      Handler: lambda_function.lambda_handler
+      Role: arn:aws:iam::502669940523:role/LabRole
+      Code:
+        S3Bucket: techno-lambda-zip
+        S3Key: update_inventory.zip
+      Runtime: python3.11
+      Timeout: 45
+      MemorySize: 256
+      Layers: [!Ref technoLambdaLayer]
+      Environment:
+        Variables:
+          SECRET_ARN: !Ref technoSecretsManager
+      TracingConfig:
+        Mode: Active
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref technoSGLambda
+        SubnetIds:
+          - !Ref technoVPCPrivateA
+          - !Ref technoVPCPrivateB
+    DependsOn: technoLambdaLayer
+  technoLambdaSendNotification:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: techno-lambda-send-notification
+      Handler: lambda_function.lambda_handler
+      Role: arn:aws:iam::502669940523:role/LabRole
+      Code:
+        S3Bucket: techno-lambda-zip
+        S3Key: send_notification.zip
+      Runtime: python3.11
+      Timeout: 60
+      MemorySize: 256
+      Layers: [!Ref technoLambdaLayer]
+      Environment:
+        Variables:
+          SECRET_ARN: !Ref technoSecretsManager
+      TracingConfig:
+        Mode: Active
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref technoSGLambda
+        SubnetIds:
+          - !Ref technoVPCPrivateA
+          - !Ref technoVPCPrivateB
+    DependsOn: technoLambdaLayer
+  technoLambdaGenerateReport:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: techno-lambda-generate-report
+      Handler: lambda_function.lambda_handler
+      Role: arn:aws:iam::502669940523:role/LabRole
+      Code:
+        S3Bucket: techno-lambda-zip
+        S3Key: generate_report.zip
+      Runtime: python3.11
+      Timeout: 120
+      MemorySize: 1024
+      Layers: [!Ref technoLambdaLayer]
+      Environment:
+        Variables:
+          SECRET_ARN: !Ref technoSecretsManager
+      TracingConfig:
+        Mode: Active
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref technoSGLambda
+        SubnetIds:
+          - !Ref technoVPCPrivateA
+          - !Ref technoVPCPrivateB
+    DependsOn: technoLambdaLayer
+  technoLambdaInitDB:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: techno-lambda-init-db
+      Handler: lambda_function.lambda_handler
+      Role: arn:aws:iam::502669940523:role/LabRole
+      Code:
+        S3Bucket: techno-lambda-zip
+        S3Key: init_db.zip
+      Runtime: python3.11
+      Timeout: 300
+      MemorySize: 512
+      Layers: [!Ref technoLambdaLayer]
+      Environment:
+        Variables:
+          SECRET_ARN: !Ref technoSecretsManager
+      TracingConfig:
+        Mode: Active
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref technoSGLambda
+        SubnetIds:
+          - !Ref technoVPCPrivateA
+          - !Ref technoVPCPrivateB
+    DependsOn: technoLambdaLayer
+  technoLambdaHealthCheck:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: techno-lambda-health-check
+      Handler: lambda_function.lambda_handler
+      Role: arn:aws:iam::502669940523:role/LabRole
+      Code:
+        S3Bucket: techno-lambda-zip
+        S3Key: health_check.zip
+      Runtime: python3.11
+      Timeout: 10
+      MemorySize: 128
+      Layers: [!Ref technoLambdaLayer]
+      Environment:
+        Variables:
+          SECRET_ARN: !Ref technoSecretsManager
+      TracingConfig:
+        Mode: Active
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref technoSGLambda
+        SubnetIds:
+          - !Ref technoVPCPrivateA
+          - !Ref technoVPCPrivateB
+    DependsOn: technoLambdaLayer
+  technoLambdaLayer:
+    Type: AWS::Lambda::LayerVersion
+    Properties:
+      CompatibleRuntimes:
+        - python3.11
+      Content:
+        S3Bucket: techno-lambda-zip
+        S3Key: layer.zip
+      Description: Techno Lambda Layer
+      LayerName: techno-lambda-layer
+      LicenseInfo: MIT
+  technoLambdaOrderManagementVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref technoLambdaOrderManagement
+      Description: v1
+    DependsOn: technoLambdaOrderManagement
+  technoLambdaOrderManagementAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref technoLambdaOrderManagement
+      FunctionVersion: !GetAtt technoLambdaOrderManagementVersion.Version
+      Name: live
+    DependsOn: technoLambdaOrderManagementVersion
+  technoLambdaProcessPaymentVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref technoLambdaProcessPayment
+      Description: v1
+    DependsOn: technoLambdaProcessPayment
+  technoLambdaProcessPaymentAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref technoLambdaProcessPayment
+      FunctionVersion: !GetAtt technoLambdaProcessPaymentVersion.Version
+      Name: live
+    DependsOn: technoLambdaProcessPaymentVersion
+  technoLambdaGenerateReportVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref technoLambdaGenerateReport
+      Description: v1
+    DependsOn: technoLambdaGenerateReport
+  technoLambdaGenerateReportAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref technoLambdaGenerateReport
+      FunctionVersion: !GetAtt technoLambdaGenerateReportVersion.Version
+      Name: live
+    DependsOn: technoLambdaGenerateReportVersion
+  technoLambdaInitDBVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref technoLambdaInitDB
+      Description: v1
+    DependsOn: technoLambdaInitDB
+  technoLambdaInitDBAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref technoLambdaInitDB
+      FunctionVersion: !GetAtt technoLambdaInitDBVersion.Version
+      Name: live
+    DependsOn: technoLambdaInitDBVersion
+  technoLambdaSendNotificationVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref technoLambdaSendNotification
+      Description: v1
+    DependsOn: technoLambdaSendNotification
+  technoLambdaSendNotificationAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref technoLambdaSendNotification
+      FunctionVersion: !GetAtt technoLambdaSendNotificationVersion.Version
+      Name: live
+    DependsOn: technoLambdaSendNotificationVersion
+  technoLambdaUpdateInventoryVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref technoLambdaUpdateInventory
+      Description: v1
+    DependsOn: technoLambdaUpdateInventory
+  technoLambdaUpdateInventoryAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref technoLambdaUpdateInventory
+      FunctionVersion: !GetAtt technoLambdaUpdateInventoryVersion.Version
+      Name: live
+    DependsOn: technoLambdaUpdateInventoryVersion
+  technoLambdaHealthCheckVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref technoLambdaHealthCheck
+      Description: v1
+    DependsOn: technoLambdaHealthCheck
+  technoLambdaHealthCheckAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref technoLambdaHealthCheck
+      FunctionVersion: !GetAtt technoLambdaHealthCheckVersion.Version
+      Name: live
+    DependsOn: technoLambdaHealthCheckVersion
+  MySNSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: techno-sns-order-notifications
+      Subscription:
+        - Endpoint: rama.ramajr125@gmail.com
+          Protocol: email
+      TopicName: techno-sns-order-notifications
+      Tags: 
+        - Key: Name
+          Value: techno-sns-order-notifications
+  technoRestAPI:
+    Type: 'AWS::ApiGateway::RestApi'
+    Properties:
+      Description: Techno API Orders
+      Name: techno-api-orders
+      SecurityPolicy: SecurityPolicy_TLS13_1_3_2025_09
+      EndpointAccessMode: BASIC
+      EndpointConfiguration:
+        Types: 
+          - REGIONAL
+      ApiKeySourceType: HEADER
+  technoOrdersResource:
+    Type: 'AWS::ApiGateway::Resource'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ParentId: !GetAtt technoRestAPI.RootResourceId
+      PathPart: orders
+    DependsOn: technoRestAPI
+  technoStatusResource:
+    Type: 'AWS::ApiGateway::Resource'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ParentId: !GetAtt technoRestAPI.RootResourceId
+      PathPart: status
+    DependsOn: technoRestAPI
+  technoCustomerResource:
+    Type: 'AWS::ApiGateway::Resource'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ParentId: !GetAtt technoRestAPI.RootResourceId
+      PathPart: customers
+    DependsOn: technoRestAPI
+  technoProductResource:
+    Type: 'AWS::ApiGateway::Resource'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ParentId: !GetAtt technoRestAPI.RootResourceId
+      PathPart: products
+    DependsOn: technoRestAPI
+  technoHealthResource:
+    Type: 'AWS::ApiGateway::Resource'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ParentId: !GetAtt technoRestAPI.RootResourceId
+      PathPart: health
+    DependsOn: technoRestAPI
+  technoOrderIDResource:
+    Type: 'AWS::ApiGateway::Resource'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ParentId: !Ref technoOrdersResource
+      PathPart: "{id}"
+    DependsOn: technoOrdersResource
+  technoStatusIDResource:
+    Type: 'AWS::ApiGateway::Resource'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ParentId: !Ref technoStatusResource
+      PathPart: "{id}"
+    DependsOn: technoStatusResource
+  technoValidatorAPI:
+    Type: AWS::ApiGateway::RequestValidator
+    Properties:
+      Name: techno-request-validator
+      RestApiId: !Ref technoRestAPI
+      ValidateRequestBody: true
+      ValidateRequestParameters: true
+    DependsOn: technoRestAPI
+
+  technoGetOrders:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoOrdersResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaOrderManagement.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoPostOrders:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoOrdersResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaOrderManagement.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoGetOrdersId:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoOrderIDResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaOrderManagement.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoPutOrdersId:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoOrderIDResource
+      HttpMethod: PUT
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaOrderManagement.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoDeleteOrdersId:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoOrderIDResource
+      HttpMethod: DELETE
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaOrderManagement.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoGetStatusId:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoStatusIDResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaOrderManagement.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoGetCustomer:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoCustomerResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaOrderManagement.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoGetProduct:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoProductResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaOrderManagement.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoHealthCheck:
+    Type: 'AWS::ApiGateway::Method'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      ResourceId: !Ref technoHealthResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestValidatorId: !Ref technoValidatorAPI
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${technoLambdaHealthCheck.Arn}/invocations
+    DependsOn: technoValidatorAPI
+  technoDeployment:
+    Type: 'AWS::ApiGateway::Deployment'
+    Properties:
+      RestApiId: !Ref technoRestAPI
+      Description: Techno deployment stage
+      StageName: prod
+    DependsOn: technoHealthCheck
+  technoProdStages:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      StageName: production
+      Description: Production Stage
+      DeploymentId: !Ref technoDeployment
+      RestApiId: !Ref technoRestAPI
+    DependsOn: technoHealthCheck
+  technoAPIKey:
+    Type: 'AWS::ApiGateway::ApiKey'
+    DependsOn: technoProdStages
+    Properties:
+      Name: techno-api-key
+      Description: API Key for Techno API
+      Enabled: true
+      StageKeys:
+        - RestApiId: !Ref technoRestAPI
+          StageName: production
+  technoUsagePlan:
+    Type: 'AWS::ApiGateway::UsagePlan'
+    Properties:
+      ApiStages:
+        - ApiId: !Ref technoRestAPI
+          Stage: !Ref technoProdStages
+      Description: Techno prod stages
+      Quota:
+        Limit: 100000
+        Period: MONTH
+      Throttle:
+        BurstLimit: 2000
+        RateLimit: 1000
+      UsagePlanName: techno-usage-plan
+    DependsOn: technoProdStages
+  technoUsagePlanKey:
+    Type: 'AWS::ApiGateway::UsagePlanKey'
+    Properties:
+      KeyId: !Ref technoAPIKey
+      KeyType: API_KEY
+      UsagePlanId: !Ref technoUsagePlan
